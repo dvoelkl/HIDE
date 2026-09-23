@@ -5,6 +5,14 @@ Implementation of HIDE as proposed in Völkl et al (2025), HIDE: Hierarchical ce
 <br>
 HIDE (Hierarchical cell-type Deconvolution) is a computational approach on infering cellular distribution from bulk transcriptomic data. In comparison to other algorithms HIDE incorporates a hierarchical cell-type structure. For a detailed description of its advantages, we refer to our paper.
 
+## Subsequent Development: HIDE-Deconv
+Our group has subsequently developed HIDE-Deconv, a separate algorithm and end-to-end framework for the multiscale characterization of cellular remodeling from bulk RNA-seq data. HIDE-Deconv builds on the concept of hierarchical cell-type deconvolution introduced in HIDE, while employing a distinct algorithmic framework that jointly estimates cellular compositions across multiple levels of a cell-type hierarchy.
+
+The framework is provided through both a command-line interface and a Python package, enabling reproducible deconvolution and downstream characterization of cellular remodeling.
+
+Repository: https://github.com/dvoelkl/HIDE-deconv
+Preprint: https://doi.org/10.64898/2026.08.24.746754
+
 ## Quick Start
 
 ```python
@@ -49,6 +57,7 @@ All necessary requirements are frozen in requirements.txt. We recommend python v
 
 ## Further algorithms
 If you are looking for other deconvolution algorithms without the need of a hierarchical cell type structure, we recommend you to explore the DeconomiX package (http://deconomix.bioinf.med.uni-goettingen.de)
+
 
 ## Bugs, Issues, Correspondence
 If you find any bug, struggle with loading a specific dataset, have any question or comment, please don't hesitate to contact us either via GitHub or via Email to franziska(dot)gortler(at)uib(dot)no or dennis(dot)k(dot)volkl(at)uib(dot)no (replace (dot) with . and (at) with @)
