@@ -11,6 +11,7 @@ Our group has subsequently developed HIDE-Deconv, a separate algorithm and end-t
 The framework is provided through both a command-line interface and a Python package, enabling reproducible deconvolution and downstream characterization of cellular remodeling.
 
 Repository: https://github.com/dvoelkl/HIDE-deconv
+
 Preprint: https://doi.org/10.64898/2026.08.24.746754
 
 ## Quick Start
