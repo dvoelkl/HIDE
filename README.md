@@ -21,13 +21,13 @@ from HIDE_class import HIDEModel
 import pandas as pd
 
 # Load your data
-X_ref = pd.read_csv("X_train.csv", index_col=0)  # Reference expression matrix
-C_train = pd.read_csv("train_distribution.csv", index_col=0)  # Training composition
-C_val = pd.read_csv("test_distribution.csv", index_col=0)     # Validation composition  
-Y_train = pd.read_csv("train_data.csv", index_col=0)         # Training bulk data
-Y_val = pd.read_csv("test_data.csv", index_col=0)            # Validation bulk data
+X_ref = pd.read_csv("X_train.csv", index_col=0)               # Reference expression matrix (genes x sub cell types)
+C_train = pd.read_csv("train_distribution.csv", index_col=0)  # Training composition (sub cell types x samples)
+C_val = pd.read_csv("test_distribution.csv", index_col=0)     # Validation composition (sub cell types x samples)
+Y_train = pd.read_csv("train_data.csv", index_col=0)          # Training bulk data (genes x samples)
+Y_val = pd.read_csv("test_data.csv", index_col=0)             # Validation bulk data (genes x samples)
 
-# Create model with simplified initialization
+# Create the model from the cell type hierarchy
 model = HIDEModel.from_hierarchy_file('cell_hierarchy.csv', X_ref)
 
 # Optionally update with actual cell counts for better performance
@@ -35,13 +35,19 @@ cell_counts = {celltype: C_train.sum(axis=1)[celltype] for celltype in X_ref.col
 model.update_cell_counts(cell_counts)
 
 # Train the model
-model.train(C_train, C_val, Y_train, Y_val, X_ref)
+model.train(C_train, Y_train, X_ref)
+
+# Evaluate the model on the validation data
+# (Pearson correlation and NMAE per cell type on the major, minor and sub level)
+metrics = model.evaluate(C_val, Y_val)
 
 # Make predictions on new data
 predictions = model.predict(Y_new)
+C_major, C_minor, C_sub = predictions['major'], predictions['minor'], predictions['sub']
 
-# Save the trained model
+# Save the trained model and load it again later
 model.save_model('trained_model.pkl')
+model = HIDEModel.load_model('trained_model.pkl')
 ```
 
 ## Tutorial
@@ -53,7 +59,6 @@ All necessary requirements are frozen in requirements.txt. We recommend python v
 ## Planned updates
 - Make HIDE available to non-coding users by implementing it into our graphical suite of deconvolution tools (Deconomix)
 - Automatic creation of the reference profiles out of single cells
-- Improved usability of the class
 
 
 ## Further algorithms

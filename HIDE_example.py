@@ -48,13 +48,17 @@ def run(path_to_data_folder, iterations_HIDE):
     hide_model.update_cell_counts(celltype_counts_train)
     
     # Train the model
-    hide_model.train(C_train, C_val, Y_train, Y_val, X_train)
-    
-    # Get training summary
-    training_summary = hide_model.get_training_summary()
-    print(f"Training completed with correlation: {training_summary['training_correlation']:.4f}")
-    print(f"Validation correlation: {training_summary['validation_correlation']:.4f}")
-    
+    hide_model.train(C_train, Y_train, X_train)
+
+    # Evaluate the model on the training and validation set
+    # (one row per cell type, prefixed with its level: major_, minor_, sub_)
+    metrics_train = hide_model.evaluate(C_train, Y_train)
+    metrics_val = hide_model.evaluate(C_val, Y_val)
+    for level in ['major', 'minor', 'sub']:
+        corr_train = metrics_train.loc[metrics_train.index.str.startswith(f'{level}_'), 'Correlation'].mean()
+        corr_val = metrics_val.loc[metrics_val.index.str.startswith(f'{level}_'), 'Correlation'].mean()
+        print(f"Mean correlation {level:>5}: training {corr_train:.4f}, validation {corr_val:.4f}")
+
     return hide_model
 
 
@@ -75,6 +79,7 @@ if __name__ == '__main__':
     C_est = predictions['sub']
     
     # Save the trained model for later use
+    os.makedirs('./results/', exist_ok=True)
     trained_model.save_model('./results/trained_hide_model.pkl')
     print("\nTrained model saved to './results/trained_hide_model.pkl'")
     
