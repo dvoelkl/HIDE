@@ -1,7 +1,7 @@
 ##########################################################
 #
-# HIDE - Hierarchical deconvolution with a fixed
-# three-level cell type hierarchy (major -> minor -> sub)
+# HIDE - Hierarchical deconvolution
+# as described in 
 #
 ##########################################################
 
@@ -9,6 +9,7 @@ import pickle
 
 import numpy as np
 import pandas as pd
+import torch
 from scipy.stats import linregress, pearsonr
 from deconomix.methods import DTD
 from deconomix.utils import calculate_estimated_composition
@@ -23,12 +24,10 @@ LEVELS = ('major', 'minor', 'sub')
 # Helper functions
 
 def normalize(df):
-    """Scale every column to sum 1."""
     return df / df.sum(axis=0)
 
 
 def aggregate_profiles(X, groups, counts):
-    """Count-weighted mean profile per group (genes x groups)."""
     profiles = {}
     for name, members in groups.items():
         total = 0
@@ -41,12 +40,12 @@ def aggregate_profiles(X, groups, counts):
 
 
 def aggregate_composition(C, groups):
-    """Sum the proportions of all members per group (groups x samples)."""
     return pd.DataFrame([C.loc[members].sum().rename(name) for name, members in groups.items()])
 
 
 def subtract_others(Y, X_parent, C_parent, node):
-    """Remove the expression of all parent-level types except `node` from the bulks."""
+    """Remove the expression of all other parent-level types than node"""
+
     Y_other = X_parent[X_parent.columns.difference([node])] @ C_parent.loc[C_parent.index.difference([node])]
     Y_other.columns = Y.columns
     return (Y - Y_other).clip(lower=0)
@@ -54,9 +53,9 @@ def subtract_others(Y, X_parent, C_parent, node):
 
 def estimate_major(Y, X, gamma, linreg=None):
     """
-    Estimate the major composition, normalized per sample.
-    With `linreg`, the linear correction is applied afterwards and the result is clipped and renormalized.
+    Estimate the major composition, normalized per sample
     """
+
     C_est = normalize(calculate_estimated_composition(X, Y, gamma))
     if linreg is not None:
         C_est = normalize(HIDEModel.adjustToLinReg(C_est, linreg).clip(lower=0))
@@ -64,7 +63,8 @@ def estimate_major(Y, X, gamma, linreg=None):
 
 
 def scale_to_parent(C, share, empty):
-    """Scale the child estimates of every sample to the parent's proportion (empty samples -> 0)."""
+    """Scale the child estimates of every sample to the parent's proportion"""
+
     C.loc[:, empty] = 0.0
     xi = np.nan_to_num(share / C.sum(axis=0).to_numpy())
     return pd.DataFrame(xi * C.to_numpy(), index=C.index, columns=C.columns)
@@ -73,12 +73,11 @@ def scale_to_parent(C, share, empty):
 def estimate_children(Y, node, C_parent, X_parent, X, gamma, linreg=None):
     """
     Estimate the composition of the children of `node`, scaled to the parent's proportion.
-    With `linreg`, the linear correction is applied afterwards and the result is clipped and rescaled.
     Returns the estimated composition and the reduced bulks.
     """
+
     Y_reduced = subtract_others(Y, X_parent, C_parent, node)
 
-    # Bulks without any remaining signal get a tiny uniform profile and are set to zero afterwards
     empty = (Y_reduced.sum(axis=0) == 0).to_numpy()
     if empty.any():
         Y_reduced.loc[:, empty] = 0.0001 / Y_reduced.shape[0]
@@ -97,6 +96,7 @@ def estimate_children(Y, node, C_parent, X_parent, X, gamma, linreg=None):
 
 def assemble_level(C_parent, children):
     """Replace every parent row that has a child estimate by the child rows."""
+
     parts = [children[name] if name in children else C_parent.loc[[name]] for name in C_parent.index]
     C = pd.concat(parts)
     C.columns = C_parent.columns
@@ -104,15 +104,36 @@ def assemble_level(C_parent, children):
 
 
 def pearson_per_type(C_true, C_est):
-    """Pearson correlation per cell type (NaN -> 0)."""
     corr = {ct: pearsonr(C_true.loc[ct], C_est.loc[ct])[0] for ct in C_est.index}
     return pd.Series(corr, dtype=float).fillna(0)
 
 
-def run_dtd(X, Y, C, iterations):
-    """Train DTD and return the gene weights gamma."""
-    model = DTD(X, Y, C)
+class deconvolution(DTD):
+    """Alternative implementation of DTD loss, as certain cases exist, when DTD loss is undefined"""
+
+    @staticmethod
+    def DTD_loss(C, C_e):
+        C_c = C - C.mean(axis=1, keepdim=True)
+        C_e_c = C_e - C_e.mean(axis=1, keepdim=True)
+        r_num = (C_c * C_e_c).sum(axis=1)
+        den_sq = (C_c ** 2).sum(axis=1) * (C_e_c ** 2).sum(axis=1)
+        valid = den_sq > 0
+
+        # Only calculate loss on values with valid loss
+        r_den = torch.sqrt(torch.where(valid, den_sq, torch.ones_like(den_sq)))
+        r = torch.where(valid, r_num / r_den, torch.zeros_like(r_num))
+        return -torch.sum(r), r
+
+
+def run_dtd(X, Y, C, iterations, name=''):
+    """Train DTD and return the gene weights gamma"""
+
+    model = deconvolution(X, Y, C)
     model.run(iterations=iterations)
+
+    # Catch problems in the training and throw error
+    if model.gamma.isna().to_numpy().any():
+        raise RuntimeError(f"DTD for '{name}' returned NaN gene weights")
     return model.gamma
 
 
@@ -131,7 +152,6 @@ class HIDEModel:
     iterations_dtd : int, default=500
         Number of DTD iterations per level
     verbose : bool, default=True
-        Whether to print progress information
     """
 
     def __init__(self, subtypes_dict, count_celltypes, iterations_dtd=500, verbose=True):
@@ -163,10 +183,10 @@ class HIDEModel:
                     raise ValueError(f"Sub-subtypes for '{major}' -> '{minor}' must be a list or set, got {type(subs)}")
 
         n_minor = sum(len(minors) for minors in self.subtypes_dict.values())
-        self.log(f"✓ Hierarchy validated: {len(self.subtypes_dict)} major, {n_minor} minor cell types")
+        self.log(f"+ Hierarchy validated: {len(self.subtypes_dict)} major, {n_minor} minor cell types")
 
     def drop_missing(self, X):
-        """Remove sub types without reference profile (and minor/major types that become empty)."""
+        """Remove sub types without reference profile"""
         for major in list(self.subtypes_dict):
             minors = self.subtypes_dict[major]
             for minor in list(minors):
@@ -218,11 +238,10 @@ class HIDEModel:
         self.log("-> Fitting major cell types")
         X_major = normalize(aggregate_profiles(X_minor, major_groups, minor_counts))
         C_major = normalize(aggregate_composition(C_minor, major_groups)).fillna(0)
-        gamma = run_dtd(X_major, Y, C_major, self.iterations_dtd)
+        gamma = run_dtd(X_major, Y, C_major, self.iterations_dtd, 'major')
         linreg = self.linReg(C_major, estimate_major(Y, X_major, gamma))
         self.model_parameters['major'] = {'gamma': gamma, 'X_ref': X_major, 'LinReg': linreg}
 
-        # Corrected estimate exactly as in predict(); passed on to the lower levels
         C_major_est = estimate_major(Y, X_major, gamma, linreg)
 
         # Minor and sub level
@@ -258,8 +277,8 @@ class HIDEModel:
 
         X = normalize(X_children)
 
-        # DTD training data: reduced bulks scaled to the true parent proportion;
-        # bulks without any remaining signal are skipped
+        # DTD training data: reduced bulks scaled to the true parent proportion
+        # Bulks without any remaining expression are skipped
         Y_reduced = subtract_others(Y, X_parent, C_parent_est, node)
         total = Y_reduced.sum(axis=0)
         keep = (total > 0).to_numpy()
@@ -268,10 +287,9 @@ class HIDEModel:
         share_true = C_parent_true.loc[node].to_numpy()[keep]
         Y_dtd = share_true * Y_reduced.iloc[:, keep] / total[keep]
 
-        gamma = run_dtd(X, Y_dtd, C_children.iloc[:, keep], self.iterations_dtd)
+        gamma = run_dtd(X, Y_dtd, C_children.iloc[:, keep], self.iterations_dtd, node)
         linreg = self.linReg(C_children, estimate_children(Y, node, C_parent_est, X_parent, X, gamma)[0])
 
-        # Corrected estimate exactly as in predict(); passed on to the lower level
         C_est, Y_next = estimate_children(Y, node, C_parent_est, X_parent, X, gamma, linreg)
         return {'gamma': gamma, 'X_ref': X, 'LinReg': linreg}, C_est, Y_next
 
@@ -296,16 +314,17 @@ class HIDEModel:
         p = self.model_parameters
         Y = normalize(Y_new)
 
+        # Major level
         major = p['major']
         C_major = estimate_major(Y, major['X_ref'], major['gamma'], major['LinReg'])
 
-        # Minor level; keep the bulks without the other major types for the sub level
+        # Minor level
         minor, Y_minor = {}, {}
         for name, prm in p['minor'].items():
             minor[name], Y_minor[name] = estimate_children(Y, name, C_major, major['X_ref'],
                                                               prm['X_ref'], prm['gamma'], prm['LinReg'])
 
-        # Sub level: as in training, start from the reduced bulks of the parent major type
+        # Sub level
         sub = {}
         for name, prm in p['sub'].items():
             parent = self.subtype_to_parent.get(name)
@@ -331,8 +350,7 @@ class HIDEModel:
         Returns
         -------
         metrics : pd.DataFrame
-            Columns 'Correlation' and 'NMAE'; index '<level>_<celltype>'.
-            Minor and sub level contain only cell types with their own model.
+            Columns 'Correlation' and 'NMAE'
         """
         if not self.is_trained:
             raise ValueError("Model must be trained first.")
@@ -372,7 +390,7 @@ class HIDEModel:
         """
         Create a HIDE model from a hierarchy CSV with the columns
         'celltype_major', 'celltype_minor' and 'celltype_sub'.
-        Only sub types present in X_ref are kept; all cell counts are set to 1.
+        Only sub types present in X_ref are kept.
         """
         if verbose:
             print(f"-> Loading cell hierarchy from: {hierarchy_file_path}")
